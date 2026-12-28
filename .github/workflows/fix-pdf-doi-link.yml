@@ -1,0 +1,97 @@
+name: One-time DOI styling fix in CV PDF
+on:
+  push:
+    paths:
+      - '.github/workflows/fix-pdf-doi-link.yml'
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PDF tooling
+        run: python -m pip install --quiet PyMuPDF==1.26.7 Pillow
+      - name: Make DOI blue underlined clickable matching other DOI citations
+        shell: bash
+        run: |
+          python - <<'PY'
+          import fitz, os
+          from PIL import Image, ImageChops
+          path="Eduard_Dzhagityan_CV.pdf"
+          doi="10.26794/2587-5671-2027-31-1246-260"
+          url="https://doi.org/"+doi
+          d=fitz.open(path)
+          print("Pages:",len(d))
+          candidates=[]
+          for n,p in enumerate(d):
+              rs=p.search_for(doi)
+              if rs: candidates.append((n,rs))
+          print("DOI occurrence(s):",[(n+1,[(round(r.x0,1),round(r.y0,1),round(r.x1,1),round(r.y1,1)) for r in rs]) for n,rs in candidates])
+          if len(candidates)!=1 or len(candidates[0][1])!=1:
+              raise RuntimeError("DOI must be found in one rectangle on exactly one page")
+          n,rr=candidates[0]; p=d[n]; r=rr[0]
+          before_text=[q.get_text(sort=True) for q in d]
+          before_pix=Image.frombytes("RGB",[p.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False).width,p.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False).height],p.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False).samples)
+          # Get the exact baseline and size from the current text.
+          spans=[s for b in p.get_text("dict")["blocks"] if "lines" in b for l in b["lines"] for s in l["spans"]]
+          hit=[s for s in spans if doi in s["text"]]
+          print("Target spans",[(s["text"],s["font"],s["size"],s["origin"],s["color"]) for s in hit])
+          if len(hit)!=1: raise RuntimeError("Cannot isolate DOI's typographic baseline")
+          s=hit[0]
+          orig_links=p.get_links()
+          if any(link.get("uri")==url for link in orig_links):
+              print("Link already present; skipping duplicate annotation")
+          else:
+              # Match existing citation link hue rather than introducing a new color.
+              blue_spans=[z for z in spans if ("10.31737" in z["text"] or "10.17323" in z["text"]) and z["color"]!=0]
+              color_num=blue_spans[0]["color"] if blue_spans else 255
+              color=((color_num>>16&255)/255,(color_num>>8&255)/255,(color_num&255)/255)
+              print("Reference DOI link color:",color)
+              inner=fitz.Rect(r.x0+0.8,r.y0+1.0,r.x1-0.8,r.y1-1.0)
+              p.add_redact_annot(inner,fill=(1,1,1))
+              p.apply_redactions(images=0,graphics=0,text=0)
+              font="tiro"  # Times Roman: matching serif body font.
+              orig_size=float(s["size"])
+              measured=fitz.get_text_length(doi,fontname=font,fontsize=orig_size)
+              fontsize=min(orig_size,(r.width-0.3)/measured*orig_size)
+              p.insert_text((r.x0,s["origin"][1]),doi,fontname=font,fontsize=fontsize,color=color,overlay=True)
+              underline_y=s["origin"][1]+max(.5, fontsize*.09)
+              p.draw_line((r.x0,underline_y),(r.x0+fitz.get_text_length(doi,fontname=font,fontsize=fontsize),underline_y),color=color,width=0.53,overlay=True)
+              p.insert_link({"kind":fitz.LINK_URI,"from":r+(-0.5,-0.5,0.5,1.0),"uri":url})
+              print("Rendered blue DOI at",r,"font size",fontsize)
+          tmp=path+".tmp"
+          d.save(tmp,garbage=3,deflate=True)
+          d.close()
+          v=fitz.open(tmp)
+          vv=v[n]
+          links=[l for l in vv.get_links() if l.get("uri")==url]
+          print("Verified hyperlink:",links)
+          if not links: raise RuntimeError("DOI hyperlink is missing")
+          if len(vv.search_for(doi))!=1: raise RuntimeError("DOI text not preserved")
+          if any(q.get_text(sort=True)!=before_text[i] for i,q in enumerate(v) if i!=n):
+              raise RuntimeError("An unrelated page's text was changed")
+          if not "10.31737" in vv.get_text(): raise RuntimeError("Other DOI links were modified")
+          pix=vv.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
+          after_pix=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
+          diff=ImageChops.difference(before_pix,after_pix).getbbox()
+          print("Pixel difference region:",diff,"allowed DOI vicinity",tuple(round(x*2) for x in (r.x0-2,r.y0-2,r.x1+2,r.y1+3)))
+          if not diff: raise RuntimeError("Style not visually changed")
+          allowed=(int((r.x0-5)*2),int((r.y0-5)*2),int((r.x1+5)*2),int((r.y1+6)*2))
+          if diff[0]<allowed[0] or diff[1]<allowed[1] or diff[2]>allowed[2] or diff[3]>allowed[3]:
+              raise RuntimeError("Unexpected visual changes outside DOI text region")
+          v.close()
+          os.replace(tmp,path)
+          print("SUCCESS: only DOI styling/hyperlink changed, document page",n+1)
+          PY
+      - name: Commit PDF and remove one-time workflow
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Eduard_Dzhagityan_CV.pdf
+          git rm .github/workflows/fix-pdf-doi-link.yml
+          git commit -m "Make 2027 article DOI blue underlined and clickable in CV PDF"
+          git push
