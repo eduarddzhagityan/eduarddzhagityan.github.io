@@ -1,0 +1,27 @@
+name: One-time correction of website CV PDF
+on:
+  push:
+    paths:
+      - '.github/workflows/cv-pdf-fix.yml'
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PDF editor
+        run: python -m pip install --quiet PyMuPDF==1.26.7
+      - name: Update publication details in existing PDF
+        run: python .github/scripts/fix_cv_pdf.py
+      - name: Commit revised PDF and remove one-time helper
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Eduard_Dzhagityan_CV.pdf
+          git rm .github/scripts/fix_cv_pdf.py .github/workflows/cv-pdf-fix.yml
+          git commit -m "Correct 2027 publication entry in website CV PDF"
+          git push
