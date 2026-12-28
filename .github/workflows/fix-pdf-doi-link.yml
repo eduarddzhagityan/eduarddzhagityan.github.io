@@ -38,7 +38,7 @@ jobs:
            hits=[s for s in spans if sub.lower() in s["text"].lower()]
            if len(hits)!=1: raise RuntimeError("Style reference missing/nonunique "+sub+":"+str(len(hits)))
            return hits[0]
-          bold=choose("2. Dzhagityan")
+          bold=choose("Dzhagityan, E., & Alekseeva, M. (2024).")
           reg=choose("The effect of macroprudential policy")
           italic=choose("Journal of the New Economic Association")
           link=choose("10.31737")
@@ -46,8 +46,8 @@ jobs:
           refstyles={"b":bold,"r":reg,"i":italic,"l":link,"u":metrics}
           fonts=p.get_fonts(full=True)
           def embfont(s,ident):
-           name=re.sub("[^a-z0-9]","",s["font"].split("+")[-1].lower())
-           matches=[f for f in fonts if re.sub("[^a-z0-9]","",f[3].split("+")[-1].lower())==name]
+           name=re.sub("[^a-z0-9]","",s["font"].split("+")[-1].lower()).replace("ps","").replace("mt","")
+           matches=[f for f in fonts if re.sub("[^a-z0-9]","",f[3].split("+")[-1].lower()).replace("ps","").replace("mt","")==name]
            print("FONT REFERENCE",ident,name,"matches",[(f[0],f[1],f[3]) for f in matches])
            if not matches: raise RuntimeError("Cannot locate original PDF embedded font for "+s["font"])
            a,ext,buff=d.extract_font(matches[0][0])
