@@ -1,0 +1,178 @@
+name: One-time CV citation spacing correction
+on:
+  push:
+    paths:
+      - .github/workflows/cv-spacing-fix.yml
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PDF editor
+        run: pip -q install PyMuPDF==1.26.7 Pillow
+      - name: Match article spacing to adjacent citations and verify PDF
+        run: |
+          python - <<'PY'
+          import fitz, re, os, math
+          from PIL import Image, ImageChops
+          name="Eduard_Dzhagityan_CV.pdf"
+          doi="10.26794/2587-5671-2027-31-1246-260"
+          url="https://doi.org/"+doi
+          d=fitz.open(name)
+          assert len(d)==14
+          p=d[6]
+          before=[pg.get_text(sort=True) for pg in d]
+          pix0=p.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
+          beforeimage=Image.frombytes("RGB",[pix0.width,pix0.height],pix0.samples)
+          bs=[s for b in p.get_text("dict")["blocks"] if "lines" in b for l in b["lines"] for s in l["spans"]]
+          def reference(query):
+              matches=[s for s in bs if query.lower() in s["text"].lower()]
+              if len(matches)!=1:raise RuntimeError("Reference missing or ambiguous: "+query)
+              return matches[0]
+          refs={
+           "b":reference("Dzhagityan, E., & Alekseeva, M. (2024)."),
+           "r":reference("The effect of macroprudential policy"),
+           "i":reference("Journal of the New Economic Association"),
+           "l":reference("10.31737"),
+           "u":reference("Journal Impact Factor: 3.960")
+          }
+          def norm(s):
+           return re.sub("[^a-z0-9]","",s.split("+")[-1].lower()).replace("ps","").replace("mt","")
+          resources={}
+          for k,s in refs.items():
+           if not s["font"].startswith("Times New Roman"):raise RuntimeError("Wrong source typeface")
+           matches=[f for f in p.get_fonts(full=True) if norm(f[3])==norm(s["font"])]
+           if len(matches)<1:raise RuntimeError("Font resource missing "+k)
+           resources[k]=matches[0][4]
+          size=refs["l"]["size"]
+          if abs(size-10.08)>.02 or any(abs(s["size"]-size)>.02 for s in refs.values()):
+           raise RuntimeError("Unexpected reference font sizes")
+          parts=[
+           ("Dzhagityan, E., & Alekseeva, M. (2027). ","b"),
+           ("Monetary or macroprudential policy: Credit risks of the U.S. systemically important banks revisited. ","r"),
+           ("Finance: Theory and Practice","i"),
+           (", Vol. 31, No. 1, pp. 246–260. ","r"),
+           (url+" ","l"),
+           ("(Journal Impact Factor: 3.881; Acceptance rate: 40%)","u")]
+          measure={k:fitz.Font(fontname:={"b":"tibo","r":"tiro","i":"tiit","l":"tiro","u":"tiro"}[k]) for k in resources}
+          x0=103.01
+          xmax=539.00
+          y0=88.82
+          lineheight=11.52
+          def layout(charspace):
+            x=x0
+            line=0
+            placed=[]
+            for string,k in parts:
+              for token in re.findall(r"\S+\s*",string):
+                width=measure[k].text_length(token,fontsize=size)+len(token)*charspace
+                if width>xmax-x0:raise RuntimeError("One word exceeds line")
+                if x+width>xmax and x>x0+1:
+                   x=x0
+                   line+=1
+                placed.append((token,k,x,y0+line*lineheight,width))
+                x+=width
+            return line+1,placed
+          winner=None
+          for charspace in [0,-.02,-.04,-.06,-.08,-.10,-.12,-.14,-.16,-.18,-.20]:
+           lines,placed=layout(charspace)
+           print("TRIAL",charspace,"LINES",lines)
+           if lines==3:
+              winner=(charspace,placed)
+              break
+          if winner is None:raise RuntimeError("Could not fit original citation in 3 lines without changing type size")
+          charspace,placed=winner
+          print("CHARSPACE",charspace,"points; FONT",size,"TIMES NEW ROMAN; LAST BASELINE",max(z[3] for z in placed))
+          if abs(charspace)>.12:raise RuntimeError("Would require conspicuous character compression")
+          # Keep all annotations of neighboring publications; remove only the old first DOI link.
+          for link in list(p.get_links()):
+           if link.get("uri")==url: p.delete_link(link)
+          p.add_redact_annot(fitz.Rect(102.6,82.5,543.0,125.70),fill=(1,1,1))
+          p.apply_redactions(images=0,graphics=0,text=0)
+          def pdfstring(s):
+           raw=s.encode("cp1252")
+           return b"("+raw.replace(b"\\",b"\\\\").replace(b"(",b"\\(").replace(b")",b"\\)")+b")"
+          ops=[]
+          linkboxes=[]
+          for token,k,x,y,width in placed:
+           c=refs[k]["color"]
+           rgb=((c>>16&255)/255,(c>>8&255)/255,(c&255)/255)
+           f=resources[k]
+           # Draw original Times New Roman font resource at exact reference size with
+           # imperceptible uniform character-spacing correction to preserve 3 lines.
+           cmd=f"q BT /{f} {size:.4f} Tf {charspace:.4f} Tc {rgb[0]:.5f} {rgb[1]:.5f} {rgb[2]:.5f} rg 1 0 0 1 {x:.3f} {p.rect.height-y:.3f} Tm "
+           ops.append(cmd.encode("ascii")+pdfstring(token)+b" Tj ET Q\n")
+           if k in ("l","u") and token.strip():
+             u=y+1.0
+             stop=x+width-(measure[k].text_length(" ",fontsize=size)+charspace if token.endswith(" ") else 0)
+             ops.append(f"q {rgb[0]:.5f} {rgb[1]:.5f} {rgb[2]:.5f} RG .52 w {x:.3f} {p.rect.height-u:.3f} m {stop:.3f} {p.rect.height-u:.3f} l S Q\n".encode("ascii"))
+           if k=="l" and token.strip():
+             linkboxes.append(fitz.Rect(x,y-size*.93,x+width,y+size*.28))
+          stream=p.get_contents()[-1]
+          d.update_stream(stream,d.xref_stream(stream)+b"\n"+b"".join(ops))
+          for box in linkboxes:
+           p.insert_link({"kind":fitz.LINK_URI,"from":box,"uri":url})
+          temp=name+".new"
+          d.save(temp,garbage=3,deflate=True)
+          d.close()
+          v=fitz.open(temp)
+          q=v[6]
+          if any(pg.get_text(sort=True)!=before[i] for i,pg in enumerate(v) if i!=6):
+           raise RuntimeError("Text changed on a different PDF page")
+          dct=q.get_text("dict")
+          all_lines=[]
+          for b in dct["blocks"]:
+           if "lines" not in b:continue
+           for l in b["lines"]:
+             txt="".join(s["text"] for s in l["spans"])
+             if txt.strip():all_lines.append((l["bbox"][1],l["bbox"][3],txt))
+          all_lines.sort(key=lambda z:z[0])
+          first=[l for l in all_lines if 79.7 <= l[0] < 125.0 and l[2].strip()!="1."]
+          p2=[l for l in all_lines if 125.5<=l[0]<170 and "2." in l[2] or 137<=l[0]<160]
+          p3=[l for l in all_lines if l[2].lstrip().startswith("3. Dzhagityan")]
+          print("ARTICLE 1 LINES",[(round(a,3),round(b,3),t[:45]) for a,b,t in first])
+          if len(first)!=3: raise RuntimeError("Citation not exactly 3 lines")
+          if len(p3)!=1:raise RuntimeError("Third entry not found")
+          second=[l for l in all_lines if l[2].startswith("2. Dzhagityan")]
+          if len(second)!=1:raise RuntimeError("Second entry not found")
+          last2=[l for l in all_lines if second[0][0] <= l[0] < p3[0][0]-1]
+          gap1=second[0][0]-first[-1][0]
+          gap2=p3[0][0]-last2[-1][0]
+          print("BASELINE-STEP BETWEEN ARTICLES",gap1,gap2,"DIFF",abs(gap1-gap2))
+          if abs(gap1-gap2)>.45:raise RuntimeError("Gaps between articles are not identical")
+          txt=q.get_text()
+          if doi not in txt or "4.363" in txt:raise RuntimeError("Bibliography does not contain updated correct article")
+          ss=[s for b in dct["blocks"] if "lines" in b for l in b["lines"] for s in l["spans"] if doi in s["text"]]
+          print("DOI STYLE",[(s["font"],s["size"],s["color"]) for s in ss])
+          if not ss or any(s["font"]!="Times New Roman" or abs(s["size"]-size)>.02 or s["color"]!=255 for s in ss):
+           raise RuntimeError("DOI style inconsistent with neighboring links")
+          if not any(link.get("uri")==url for link in q.get_links()):
+           raise RuntimeError("DOI not clickable")
+          pix1=q.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
+          afterimage=Image.frombytes("RGB",[pix1.width,pix1.height],pix1.samples)
+          diff=ImageChops.difference(beforeimage,afterimage).getbbox()
+          print("VISUAL DIFF",diff)
+          if not diff or diff[0]<202 or diff[1]<151 or diff[2]>1089 or diff[3]>255:
+           raise RuntimeError("Visual changes extend beyond first citation region")
+          v.close()
+          os.replace(temp,name)
+          # Cache-busting: change only CV button target, keeping same PDF.
+          htmlfile="cv.html"
+          html=open(htmlfile,encoding="utf-8").read()
+          html=re.sub(r'(?<=href=")Eduard_Dzhagityan_CV\.pdf(?:\?v=[^"]+)?', "Eduard_Dzhagityan_CV.pdf?v=20261228-citation-spacing",html,count=1)
+          open(htmlfile,"w",encoding="utf-8").write(html)
+          print("SUCCESS first citation has exactly same paragraph spacing as subsequent entries; PDF and CV link updated.")
+          PY
+      - name: Commit corrected PDF and remove helpers
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Eduard_Dzhagityan_CV.pdf cv.html
+          git rm .github/workflows/cv-spacing-fix.yml .github/workflows/diagnose-cv-spacing.yml
+          git commit -m "Match spacing of first publication to all other CV entries"
+          git push
