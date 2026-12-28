@@ -75,7 +75,7 @@ jobs:
           if line+1>4:raise RuntimeError("Citation needs more than 4 lines at exact font size")
           pix=p.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
           img0=Image.frombytes("RGB",[pix.width,pix.height],pix.samples)
-          red=fitz.Rect(102.6,78.4,543.0,125.0)
+          red=fitz.Rect(102.6,82.5,543.0,125.0)
           p.add_redact_annot(red,fill=(1,1,1))
           p.apply_redactions(images=0,graphics=0,text=0)
           def lit(t):
