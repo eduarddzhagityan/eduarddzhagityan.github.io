@@ -73,7 +73,7 @@ jobs:
            x=startx; y=baseline; lines=1;out=[]
            for string,k in segments:
             font,fname=fi[k];size=float(refstyles[k]["size"])*scale
-            for tok in re.findall(r"\\S+\\s*",string):
+            for tok in re.findall(r"\S+\s*",string):
              w=font.text_length(tok,fontsize=size)
              if w>maxx-startx+.05: raise RuntimeError("Token too long at size "+str(scale)+" "+tok)
              if x+w>maxx and x>startx+1:
