@@ -50,11 +50,17 @@ jobs:
            matches=[f for f in fonts if re.sub("[^a-z0-9]","",f[3].split("+")[-1].lower()).replace("ps","").replace("mt","")==name]
            print("FONT REFERENCE",ident,name,"matches",[(f[0],f[1],f[3]) for f in matches])
            if not matches: raise RuntimeError("Cannot locate original PDF embedded font for "+s["font"])
-           a,ext,buff=d.extract_font(matches[0][0])
-           print("EXTRACTED",ident,a,ext,len(buff))
-           fname="reuse_"+ident
-           f=fitz.Font(fontbuffer=buff)
-           p.insert_font(fontname=fname,fontbuffer=buff)
+           a,ext,kind,buff=d.extract_font(matches[0][0])
+           print("EXTRACTED",ident,a,ext,kind,len(buff),"resource",matches[0][4])
+           if buff:
+            fname="reuse_"+ident
+            f=fitz.Font(fontbuffer=buff)
+            p.insert_font(fontname=fname,fontbuffer=buff)
+           else:
+            fname=matches[0][4]
+            p.insert_font(fontname=fname)
+            surrogate={"b":"tibo","r":"tiro","i":"tiit","l":"tiro","u":"tiro"}[ident]
+            f=fitz.Font(fontname=surrogate)
            return f,fname
           fi={k:embfont(v,k) for k,v in refstyles.items()}
           print("REFERENCES",[(k,s["font"],s["size"],s["color"]) for k,s in refstyles.items()])
